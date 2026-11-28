@@ -10,7 +10,14 @@ from openai import OpenAI
 MODEL = "gpt-4o-mini"
 ALLOWED_TYPES = ("feat", "fix", "refactor", "docs", "test", "chore", "perf")
 MAX_SUBJECT_LENGTH = 72
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 2
+FORMAT_WARNING = "⚠ message does not follow the format"
+
+# Present-tense verbs that end in "ed" or "ing" and must not be mistaken for past tense or gerunds.
+ALLOWED_PRESENT_VERBS = {
+    "bring", "embed", "exceed", "feed", "need", "ping", "proceed",
+    "seed", "shed", "shred", "sing", "speed", "spring", "string", "succeed", "wed",
+}
 
 SYSTEM_PROMPT = f"""You write git commit messages for a staged diff.
 Reply with a single JSON object only, with exactly these keys:
@@ -81,7 +88,7 @@ def validate_commit_data(data) -> list[str]:
         if subject.rstrip().endswith("."):
             errors.append('"subject" must not end with a period.')
         first_word = subject.split()[0].lower()
-        if first_word.endswith(("ed", "ing")):
+        if first_word.endswith(("ed", "ing")) and first_word not in ALLOWED_PRESENT_VERBS:
             errors.append(
                 f'"subject" starts with "{first_word}"; it must start with a '
                 'present-tense verb ("add", not "added" or "adding").'
@@ -99,7 +106,8 @@ def validate_commit_data(data) -> list[str]:
     return errors
 
 
-def generate_commit_data(diff: str) -> dict:
+def generate_commit_data(diff: str) -> tuple[str, dict | None, list[str]]:
+    """Ask the model for commit data; return the last reply, its parsed data and its rule violations."""
     client = OpenAI()  # reads OPENAI_API_KEY from the environment
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -122,8 +130,8 @@ def generate_commit_data(diff: str) -> dict:
         else:
             errors = validate_commit_data(data)
 
-        if not errors:
-            return data
+        if not errors or attempt == MAX_ATTEMPTS:
+            return reply, data, errors
 
         print(f"Attempt {attempt}: the reply broke the rules, asking for a fix", file=sys.stderr)
         messages.append({"role": "assistant", "content": reply})
@@ -133,11 +141,6 @@ def generate_commit_data(diff: str) -> dict:
             + "\n".join(f"- {error}" for error in errors)
             + "\nFix them and reply with the corrected JSON object only.",
         })
-
-    print(f"The model did not follow the rules after {MAX_ATTEMPTS} attempts:", file=sys.stderr)
-    for error in errors:
-        print(f"- {error}", file=sys.stderr)
-    sys.exit(1)
 
 
 def build_message(data: dict) -> str:
@@ -158,6 +161,7 @@ def build_message(data: dict) -> str:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
     load_dotenv()
 
     diff = get_staged_diff()
@@ -165,8 +169,18 @@ def main() -> None:
         print("Nothing staged — run git add first")
         return
 
-    data = generate_commit_data(diff)
-    print(build_message(data))
+    reply, data, errors = generate_commit_data(diff)
+    if not errors:
+        print(build_message(data))
+        return
+
+    print(FORMAT_WARNING, file=sys.stderr)
+    for error in errors:
+        print(f"- {error}", file=sys.stderr)
+    try:
+        print(build_message(data))
+    except (KeyError, TypeError):
+        print(reply)  # too broken to build a message from, show the raw reply
 
 
 if __name__ == "__main__":
