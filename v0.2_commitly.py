@@ -22,7 +22,7 @@ ALLOWED_PRESENT_VERBS = {
 SYSTEM_PROMPT = f"""You write git commit messages for a staged diff.
 Reply with a single JSON object only, with exactly these keys:
 - "type": the kind of change.
-- "scope": the part of the project that changed (short, lowercase, e.g. "cart").
+- "scope": the part of the project that changed / file name(short, lowercase, e.g. "cart").
 - "subject": one short line describing the change.
 - "body": a list of 1-4 short strings with details about the change.
 - "breaking": true if the change breaks existing code, otherwise false.
